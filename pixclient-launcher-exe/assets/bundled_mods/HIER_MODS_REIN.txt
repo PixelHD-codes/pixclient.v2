@@ -1,0 +1,8 @@
+Optional: Lege hier deine fertigen .jar-Dateien ab, bevor GitHub Actions die .exe baut,
+damit auch deine Pix Hack / Pix Client Mods direkt fest IN der .exe verpackt werden:
+- v1.8-1.21.11.jar
+- v2.0-1.21.11.jar
+- v2.0-26.2.jar
+- v2.1-26.2.jar
+- v2.2-26.2.jar
+- v2.2-26.3.jar
