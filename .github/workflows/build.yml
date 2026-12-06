@@ -1,0 +1,94 @@
+name: Build Pix Client Launcher v3.0 (.exe mit Fabric All-in-One)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install PyInstaller & Pillow
+        run: python -m pip install --upgrade pip pyinstaller pillow
+
+      - name: Download & Bundle Fabric Loader + Fabric API (1.21.11, 26.2, 26.3)
+        shell: pwsh
+        run: |
+          $script = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter "pixclient_launcher.py" -Recurse | Select-Object -First 1
+          if (-not $script) {
+            Write-Error "pixclient_launcher.py wurde im Repository nicht gefunden!"
+            exit 1
+          }
+          $workDir = $script.DirectoryName
+          $fabricDir = Join-Path $workDir "assets\fabric"
+          New-Item -ItemType Directory -Force -Path $fabricDir | Out-Null
+
+          $headers = @{ "User-Agent" = "PixClientLauncherBuilder/3.0" }
+          $manifest = @{}
+
+          foreach ($mc in @("1.21.11", "26.2", "26.3")) {
+            Write-Host "=== Lade Fabric Paket fuer Minecraft $mc ==="
+            $entry = @{}
+            try {
+              $loaders = Invoke-RestMethod -Uri "https://meta.fabricmc.net/v2/versions/loader/$mc?limit=1" -Headers $headers -TimeoutSec 20
+              $loaderVer = $loaders[0].loader.version
+              Write-Host "  Fabric Loader: $loaderVer"
+              $profileOut = Join-Path $fabricDir "profile-$mc.json"
+              Invoke-WebRequest -Uri "https://meta.fabricmc.net/v2/versions/loader/$mc/$loaderVer/profile/json" -Headers $headers -OutFile $profileOut -TimeoutSec 25
+              $entry["loader"] = $loaderVer
+            } catch {
+              Write-Warning "  Konnte Fabric Loader fuer $mc nicht vorladen: $_"
+            }
+
+            try {
+              $qUrl = "https://api.modrinth.com/v2/project/P7dR8mSH/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%22$mc%22%5D"
+              $vers = Invoke-RestMethod -Uri $qUrl -Headers $headers -TimeoutSec 25
+              if ($vers -and $vers.Count -gt 0) {
+                $file = $vers[0].files | Where-Object { $_.primary -eq $true } | Select-Object -First 1
+                if (-not $file) { $file = $vers[0].files[0] }
+                $apiOut = Join-Path $fabricDir "fabric-api-$mc.jar"
+                Invoke-WebRequest -Uri $file.url -Headers $headers -OutFile $apiOut -TimeoutSec 40
+                Write-Host "  Fabric API geladen: $($file.filename)"
+                $entry["api_filename"] = $file.filename
+              }
+            } catch {
+              Write-Warning "  Konnte Fabric API fuer $mc nicht vorladen: $_"
+            }
+            $manifest[$mc] = $entry
+          }
+
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $fabricDir "manifest.json") -Encoding UTF8
+          Get-ChildItem $fabricDir
+
+      - name: Build PixClientLauncher.exe (All-in-One)
+        shell: pwsh
+        run: |
+          $script = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter "pixclient_launcher.py" -Recurse | Select-Object -First 1
+          $workDir = $script.DirectoryName
+          Set-Location $workDir
+          $iconArg = @()
+          if (Test-Path "assets\pixclient.ico") {
+            $iconArg = @("--icon", "assets\pixclient.ico")
+          }
+          $dataArg = @()
+          if (Test-Path "assets") {
+            $dataArg = @("--add-data", "assets;assets")
+          }
+          pyinstaller --noconfirm --onefile --windowed --name "PixClientLauncher" @iconArg @dataArg "pixclient_launcher.py"
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\output_exe" | Out-Null
+          Copy-Item "dist\PixClientLauncher.exe" "$env:GITHUB_WORKSPACE\output_exe\PixClientLauncher.exe" -Force
+
+      - name: Upload PixClientLauncher.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: PixClientLauncher-v3-AllInOne-EXE
+          path: output_exe/PixClientLauncher.exe
+          if-no-files-found: error
